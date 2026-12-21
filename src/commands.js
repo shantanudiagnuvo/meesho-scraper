@@ -5,7 +5,7 @@ import { config } from './config.js';
 import { extractProductLinks, isProductUrl, productIdFromUrl } from './extract.js';
 import { toMasterRow } from './mapper.js';
 import { COLUMN_NAMES } from './schema.js';
-import { Scraper, TooManyBlocksError } from './scraper.js';
+import { Scraper, SessionSetupError, TooManyBlocksError } from './scraper.js';
 import {
   appendJsonl, appendUniqueLines, ensureDirs, loadBags, outPath, readJson, readJsonl, readLines, writeCsv,
 } from './storage.js';
@@ -23,9 +23,9 @@ async function withScraper(work) {
   try {
     await work(scraper);
   } catch (err) {
-    if (!(err instanceof TooManyBlocksError)) throw err;
+    if (!(err instanceof TooManyBlocksError) && !(err instanceof SessionSetupError)) throw err;
     console.error(`\nStopped: ${err.message}`);
-    process.exitCode = 2;
+    process.exitCode = err instanceof TooManyBlocksError ? 2 : 1;
   } finally {
     await scraper.close();
     console.log(`\nSummary: ${scraper.summary()}`);
@@ -54,7 +54,7 @@ export async function check(urls) {
           row.links_found = extractProductLinks(res.html, url).length;
         }
         rows.push(row);
-        console.log(`[${i + 1}/${urls.length}] ${res.ok ? 'OK     ' : res.blocked ? 'BLOCKED' : 'ERROR  '} ${url}`);
+        console.log(`[${i + 1}/${urls.length}] ${res.ok ? 'OK     ' : res.blocked ? 'BLOCKED' : 'ERROR  '} ${url}${res.error ? `\n         ${res.error}` : ''}`);
       }
     } finally {
       writeCsv(outPath('check.csv'), rows);
@@ -113,7 +113,7 @@ export async function scrapeProducts(urls, { max } = {}) {
         const res = await scraper.fetch(url);
         if (!res.ok) {
           appendUniqueLines(failedFile, [url]);
-          console.log(`[${i + 1}/${todo.length}] ${res.blocked ? 'BLOCKED' : 'ERROR  '} ${url} ${res.error}`);
+          console.log(`[${i + 1}/${todo.length}] ${res.blocked ? 'BLOCKED' : 'ERROR  '} ${url}${res.error ? `\n         ${res.error}` : ''}`);
           continue;
         }
         const { row, meta } = toMasterRow(res.bag, url, fieldmap);

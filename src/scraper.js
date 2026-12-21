@@ -10,6 +10,19 @@ const politeDelay = () =>
 
 export class TooManyBlocksError extends Error {}
 
+/** Browserbase refused to start a browser for a reason retrying will not fix. */
+export class SessionSetupError extends Error {}
+
+const SETUP_HINTS = {
+  400: 'Browserbase rejected the request. If the message mentions the project, set BROWSERBASE_PROJECT_ID in .env.',
+  401: 'The API key was not accepted. Check BROWSERBASE_API_KEY in .env: no quotes, no spaces, the whole key.',
+  402: 'The plan does not cover this: proxies need the Developer plan or higher, or the included browser hours are used up.',
+  403: 'The API key is not allowed to do this. Check it belongs to the right project and that the plan includes proxies.',
+  404: 'Browserbase could not find the project. Check BROWSERBASE_PROJECT_ID in .env.',
+  422: 'Browserbase rejected the session settings. If the message mentions the project, set BROWSERBASE_PROJECT_ID in .env.',
+};
+const oneLine = (err) => String(err?.message ?? err).split('\n')[0].slice(0, 300);
+
 /**
  * Loads pages one at a time through a pool of one browser session.
  * Handles session rotation, retries on a fresh session, pacing, and a circuit
@@ -24,7 +37,13 @@ export class Scraper {
   async #page() {
     if (this.#browser && this.#pagesInSession >= config.pagesPerSession) await this.close();
     if (!this.#browser) {
-      this.#browser = await openBrowser();
+      try {
+        this.#browser = await openBrowser();
+      } catch (err) {
+        const hint = SETUP_HINTS[err?.status];
+        if (hint) throw new SessionSetupError(`could not start a Browserbase session (HTTP ${err.status}): ${oneLine(err)}\n${hint}`);
+        throw new Error(`could not start a browser: ${oneLine(err)}`);
+      }
       this.#pagesInSession = 0;
       this.stats.sessions += 1;
       console.log(`  session: ${this.#browser.sessionUrl}`);
@@ -85,7 +104,8 @@ export class Scraper {
         last = { ...last, status, html, blocked, error: '', ok, bag: ok ? buildBag(html, api) : null };
         if (!last.ok && !blocked) last.error = `HTTP ${status}`;
       } catch (err) {
-        last = { ...last, ok: false, error: String(err.message ?? err).split('\n')[0].slice(0, 200) };
+        if (err instanceof SessionSetupError) throw err; // same answer every time: stop now
+        last = { ...last, ok: false, error: oneLine(err) };
       }
 
       if (last.ok) break;
