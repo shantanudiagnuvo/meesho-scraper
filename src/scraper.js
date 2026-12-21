@@ -1,0 +1,128 @@
+import { openBrowser } from './browser.js';
+import { config } from './config.js';
+import { buildBag } from './bag.js';
+import { isBlocked, productIdFromUrl } from './extract.js';
+import { debugName, saveBag, saveDebug } from './storage.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const politeDelay = () =>
+  sleep(config.minDelayMs + Math.random() * Math.max(0, config.maxDelayMs - config.minDelayMs));
+
+export class TooManyBlocksError extends Error {}
+
+/**
+ * Loads pages one at a time through a pool of one browser session.
+ * Handles session rotation, retries on a fresh session, pacing, and a circuit
+ * breaker that stops the run when the site is clearly refusing us.
+ */
+export class Scraper {
+  #browser = null;
+  #pagesInSession = 0;
+  #consecutiveBlocks = 0;
+  stats = { ok: 0, blocked: 0, errors: 0, sessions: 0 };
+
+  async #page() {
+    if (this.#browser && this.#pagesInSession >= config.pagesPerSession) await this.close();
+    if (!this.#browser) {
+      this.#browser = await openBrowser();
+      this.#pagesInSession = 0;
+      this.stats.sessions += 1;
+      console.log(`  session: ${this.#browser.sessionUrl}`);
+    }
+    this.#pagesInSession += 1;
+    return this.#browser.page;
+  }
+
+  async close() {
+    if (!this.#browser) return;
+    await this.#browser.close();
+    this.#browser = null;
+  }
+
+  /**
+   * Fetches one URL. Returns { ok, status, blocked, error, html, bag, attempts }.
+   * `bag` holds the page's structured data, including JSON the page fetched.
+   * `scrolls` > 0 scrolls the page that many times (for infinite-scroll listings).
+   */
+  async fetch(url, { scrolls = 0 } = {}) {
+    let last = { ok: false, status: 0, blocked: false, error: '', html: '', bag: null, attempts: 0 };
+    const id = productIdFromUrl(url);
+    const host = new URL(url).hostname;
+
+    for (let attempt = 1; attempt <= config.maxRetries + 1; attempt += 1) {
+      last.attempts = attempt;
+      try {
+        const page = await this.#page();
+        // Keep the JSON the page itself fetches from the site while loading.
+        const api = {};
+        const onResponse = async (r) => {
+          try {
+            if (!(r.headers()['content-type'] ?? '').includes('json')) return;
+            const u = new URL(r.url());
+            if (u.hostname !== host && !u.hostname.endsWith('meesho.com')) return;
+            const key = id ? u.pathname.split(id).join('{id}') : u.pathname;
+            api[key] = await r.json();
+          } catch {
+            /* body unavailable or not JSON: skip */
+          }
+        };
+        page.on('response', onResponse);
+        let resp;
+        try {
+          resp = await page.goto(url, { waitUntil: 'domcontentloaded' });
+          await page.waitForTimeout(config.settleMs);
+          for (let i = 0; i < scrolls; i += 1) {
+            await page.mouse.wheel(0, 5000);
+            await page.waitForTimeout(1500);
+          }
+        } finally {
+          page.off('response', onResponse);
+        }
+        const status = resp?.status() ?? 0;
+        const html = await page.content();
+        const blocked = isBlocked(status, html);
+        const ok = !blocked && status < 400;
+        last = { ...last, status, html, blocked, error: '', ok, bag: ok ? buildBag(html, api) : null };
+        if (!last.ok && !blocked) last.error = `HTTP ${status}`;
+      } catch (err) {
+        last = { ...last, ok: false, error: String(err.message ?? err).split('\n')[0].slice(0, 200) };
+      }
+
+      if (last.ok) break;
+      if (last.status === 404) break; // a missing product will not appear on retry
+      // Blocked or failed: drop this session so the retry gets a new browser + IP.
+      await this.close();
+      if (attempt <= config.maxRetries) await sleep(5000 * attempt);
+    }
+
+    if (last.html) saveDebug(`${debugName(url)}.html`, last.html);
+    if (last.bag) saveBag(url, last.bag);
+
+    if (last.ok) {
+      this.stats.ok += 1;
+      this.#consecutiveBlocks = 0;
+    } else if (last.blocked) {
+      this.stats.blocked += 1;
+      this.#consecutiveBlocks += 1;
+    } else {
+      this.stats.errors += 1;
+    }
+
+    if (config.maxConsecutiveBlocks && this.#consecutiveBlocks >= config.maxConsecutiveBlocks) {
+      throw new TooManyBlocksError(
+        `${this.#consecutiveBlocks} pages in a row were blocked. Stopping so the run does not burn ` +
+          'browser time and proxy data. Progress is saved; see the README section "If you get blocked".',
+      );
+    }
+
+    await politeDelay();
+    return last;
+  }
+
+  summary() {
+    const { ok, blocked, errors, sessions } = this.stats;
+    const total = ok + blocked + errors;
+    const pct = total ? Math.round((ok / total) * 100) : 0;
+    return `loaded ${ok}/${total} (${pct}%), blocked ${blocked}, errors ${errors}, sessions used ${sessions}`;
+  }
+}

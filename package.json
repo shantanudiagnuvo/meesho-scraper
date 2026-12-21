@@ -1,0 +1,26 @@
+{
+  "name": "meesho-scraper",
+  "version": "1.0.0",
+  "description": "Scrapes public product data from meesho.com through Browserbase (Playwright over CDP).",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18.17"
+  },
+  "bin": {
+    "meesho-scraper": "src/cli.js"
+  },
+  "scripts": {
+    "check": "node src/cli.js check",
+    "search": "node src/cli.js search",
+    "products": "node src/cli.js products",
+    "scrape": "node src/cli.js run",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@browserbasehq/sdk": "^2.31.0",
+    "cheerio": "^1.2.0",
+    "dotenv": "^18.0.10",
+    "playwright-core": "^1.66.1"
+  }
+}
