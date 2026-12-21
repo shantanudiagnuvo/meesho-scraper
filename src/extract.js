@@ -1,4 +1,6 @@
 // Pure HTML -> data functions. No browser needed, so they are unit-tested in test/.
+// 'cheerio/slim' on purpose: the full build loads its own copy of undici, which can
+// take over Node's built-in fetch and break the Browserbase SDK's requests.
 import * as cheerio from 'cheerio/slim';
 
 const BLOCK_STATUSES = new Set([403, 429, 503]);
