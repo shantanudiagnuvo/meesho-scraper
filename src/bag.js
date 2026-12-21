@@ -3,7 +3,7 @@
 //   jsonLd   schema.org blocks
 //   api      JSON responses the page fetched while loading, keyed by URL path
 // Field extraction works on bags, so it can be re-run offline from saved bags.
-import * as cheerio from 'cheerio';
+import * as cheerio from 'cheerio/slim';
 
 export function buildBag(html, apiResponses = {}) {
   const $ = cheerio.load(html);

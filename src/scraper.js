@@ -23,6 +23,19 @@ const SETUP_HINTS = {
 };
 const oneLine = (err) => String(err?.message ?? err).split('\n')[0].slice(0, 300);
 
+/** Network errors hide the useful part in a chain of `cause`s: dig it out. */
+function rootCause(err) {
+  let e = err;
+  for (let i = 0; i < 5 && e?.cause; i += 1) e = e.cause;
+  if (e === err) return '';
+  return [e.code, oneLine(e)].filter(Boolean).join(' ');
+}
+const NETWORK_HINTS = [
+  [/ENOTFOUND|EAI_AGAIN/, 'This computer could not look up api.browserbase.com. Check the internet connection and DNS.'],
+  [/CERT|certificate|SELF_SIGNED/i, 'Something on this network is inspecting HTTPS traffic (common on office networks and with some antivirus or VPN software). Try another network, or point NODE_EXTRA_CA_CERTS at your organisation\'s root certificate.'],
+  [/ECONNREFUSED|ECONNRESET|ETIMEDOUT|UND_ERR|timeout/i, 'The connection to api.browserbase.com was refused or dropped. A VPN, firewall or proxy is the usual cause: try with the VPN off or on another network.'],
+];
+
 /**
  * Loads pages one at a time through a pool of one browser session.
  * Handles session rotation, retries on a fresh session, pacing, and a circuit
@@ -42,7 +55,15 @@ export class Scraper {
       } catch (err) {
         const hint = SETUP_HINTS[err?.status];
         if (hint) throw new SessionSetupError(`could not start a Browserbase session (HTTP ${err.status}): ${oneLine(err)}\n${hint}`);
-        throw new Error(`could not start a browser: ${oneLine(err)}`);
+        // Could not reach Browserbase at all (the SDK has already retried).
+        if (!config.localBrowser && err?.status === undefined && this.stats.sessions === 0) {
+          const cause = rootCause(err);
+          const hint = NETWORK_HINTS.find(([re]) => re.test(cause))?.[1] ??
+            'This computer could not reach api.browserbase.com. Check the internet connection, VPN, firewall and proxy settings.';
+          throw new SessionSetupError(`could not reach Browserbase: ${oneLine(err)}${cause ? ` (${cause})` : ''}\n${hint}`);
+        }
+        const cause = rootCause(err);
+        throw new Error(`could not start a browser: ${oneLine(err)}${cause ? ` (${cause})` : ''}`);
       }
       this.#pagesInSession = 0;
       this.stats.sessions += 1;

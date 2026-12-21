@@ -1,5 +1,5 @@
 // Pure HTML -> data functions. No browser needed, so they are unit-tested in test/.
-import * as cheerio from 'cheerio';
+import * as cheerio from 'cheerio/slim';
 
 const BLOCK_STATUSES = new Set([403, 429, 503]);
 const BLOCK_MARKERS = ['access denied', 'errors.edgesuite.net', 'pardon our interruption'];
