@@ -3,12 +3,15 @@ import { bagIsEmpty } from './bag.js';
 import { calibrate as runCalibration } from './calibrate.js';
 import { config } from './config.js';
 import { extractProductLinks, isProductUrl, productIdFromUrl } from './extract.js';
+import { createLogger } from './log.js';
 import { toMasterRow } from './mapper.js';
 import { COLUMN_NAMES } from './schema.js';
-import { Scraper, TooManyBlocksError } from './scraper.js';
+import { Scraper, SessionSetupError, TooManyBlocksError } from './scraper.js';
 import {
   appendJsonl, appendUniqueLines, ensureDirs, loadBags, outPath, readJson, readJsonl, readLines, writeCsv,
 } from './storage.js';
+
+const log = createLogger('run');
 
 export const FIELDMAP_FILE = 'fieldmap.json';
 export const searchUrl = (query) => `${config.baseUrl}/search?q=${encodeURIComponent(query)}`;
@@ -19,13 +22,14 @@ const writeProductsCsv = () => writeCsv(outPath('products.csv'), readJsonl(outPa
 /** Runs `work(scraper)`, always closing the browser and printing the summary. */
 async function withScraper(work) {
   ensureDirs();
+  log.info(`results go to the "${config.outputDir}" folder`);
   const scraper = new Scraper();
   try {
     await work(scraper);
   } catch (err) {
-    if (!(err instanceof TooManyBlocksError)) throw err;
+    if (!(err instanceof TooManyBlocksError) && !(err instanceof SessionSetupError)) throw err;
     console.error(`\nStopped: ${err.message}`);
-    process.exitCode = 2;
+    process.exitCode = err instanceof TooManyBlocksError ? 2 : 1;
   } finally {
     await scraper.close();
     console.log(`\nSummary: ${scraper.summary()}`);
@@ -34,11 +38,13 @@ async function withScraper(work) {
 
 /** check: can we load these pages at all? Writes output/check.csv. */
 export async function check(urls) {
+  log.info(`checking ${urls.length} URLs, one at a time`);
   const fieldmap = loadFieldmap();
   const rows = [];
   await withScraper(async (scraper) => {
     try {
       for (const [i, url] of urls.entries()) {
+        log.info(`URL ${i + 1} of ${urls.length}`);
         const product = isProductUrl(url);
         const res = await scraper.fetch(url, { scrolls: product ? 0 : 2 });
         const row = {
@@ -50,11 +56,12 @@ export async function check(urls) {
           row.data_found = bagIsEmpty(res.bag) ? 'no' : 'yes';
           const { meta } = toMasterRow(res.bag, url, fieldmap);
           row.fields_filled = `${meta.filled}/${meta.total}`;
+          log.info(`product data found: ${row.data_found}, fields filled: ${row.fields_filled}`);
         } else if (res.ok) {
           row.links_found = extractProductLinks(res.html, url).length;
         }
         rows.push(row);
-        console.log(`[${i + 1}/${urls.length}] ${res.ok ? 'OK     ' : res.blocked ? 'BLOCKED' : 'ERROR  '} ${url}`);
+        console.log(`[${i + 1}/${urls.length}] ${res.ok ? 'OK     ' : res.blocked ? 'BLOCKED' : 'ERROR  '} ${url}${res.error ? `\n         ${res.error}` : ''}`);
       }
     } finally {
       writeCsv(outPath('check.csv'), rows);
@@ -69,6 +76,7 @@ export async function check(urls) {
 /** search: collect product URLs from search / category pages into output/product_urls.txt. */
 export async function collectLinks(listingUrls, { scrolls, max }) {
   const file = outPath('product_urls.txt');
+  log.info(`collecting product links from ${listingUrls.length} listing page(s)`);
   let total = 0;
   await withScraper(async (scraper) => {
     for (const url of listingUrls) {
@@ -102,6 +110,7 @@ export async function scrapeProducts(urls, { max } = {}) {
   const jsonl = outPath('products.jsonl');
   const failedFile = outPath('failed_urls.txt');
   const done = new Set(readJsonl(jsonl).map((r) => r['Product link']));
+  log.info(`${done.size} products were already scraped in earlier runs`);
   let todo = [...new Set(urls)].filter((u) => isProductUrl(u) && !done.has(u));
   const skipped = urls.length - todo.length;
   if (max) todo = todo.slice(0, max);
@@ -110,13 +119,15 @@ export async function scrapeProducts(urls, { max } = {}) {
   await withScraper(async (scraper) => {
     try {
       for (const [i, url] of todo.entries()) {
+        log.info(`product ${i + 1} of ${todo.length}`);
         const res = await scraper.fetch(url);
         if (!res.ok) {
           appendUniqueLines(failedFile, [url]);
-          console.log(`[${i + 1}/${todo.length}] ${res.blocked ? 'BLOCKED' : 'ERROR  '} ${url} ${res.error}`);
+          console.log(`[${i + 1}/${todo.length}] ${res.blocked ? 'BLOCKED' : 'ERROR  '} ${url}${res.error ? `\n         ${res.error}` : ''}`);
           continue;
         }
         const { row, meta } = toMasterRow(res.bag, url, fieldmap);
+        log.debug(`saving the product to ${jsonl}`);
         appendJsonl(jsonl, { ...row, _scraped_at: new Date().toISOString() });
         console.log(`[${i + 1}/${todo.length}] OK      ${meta.filled}/${meta.total} fields  ${String(row['Product name']).slice(0, 50) || url}`);
       }
@@ -140,6 +151,7 @@ export async function run(query, { scrolls, max }) {
  */
 export function calibrate(referenceFile) {
   if (!fs.existsSync(referenceFile)) throw new Error(`reference file not found: ${referenceFile}`);
+  log.info(`reading the known-correct rows from ${referenceFile}`);
   const reference = readJson(referenceFile, []);
   const bags = new Map(loadBags().map((b) => [productIdFromUrl(b.url), b.bag]));
   const idOf = (row) => String(row['Product ID'] ?? '') || productIdFromUrl(row['Product link'] ?? 'https://x/');
@@ -151,6 +163,7 @@ export function calibrate(referenceFile) {
     );
   }
 
+  log.info(`comparing ${usable.length} saved pages with their ${reference.length} reference rows`);
   const { fieldmap, report, rowsUsed } = runCalibration(reference, (row) => bags.get(idOf(row)));
   fs.writeFileSync(FIELDMAP_FILE, JSON.stringify(fieldmap, null, 1) + '\n');
   ensureDirs();
@@ -173,6 +186,7 @@ export function reextract() {
   const fieldmap = loadFieldmap();
   const saved = loadBags();
   if (!saved.length) throw new Error(`no saved pages in ${outPath('debug')}`);
+  log.info(`rebuilding products from ${saved.length} saved pages`);
   const jsonl = outPath('products.jsonl');
   fs.writeFileSync(jsonl, '');
   let filled = 0;

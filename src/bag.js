@@ -3,7 +3,9 @@
 //   jsonLd   schema.org blocks
 //   api      JSON responses the page fetched while loading, keyed by URL path
 // Field extraction works on bags, so it can be re-run offline from saved bags.
-import * as cheerio from 'cheerio';
+// 'cheerio/slim' on purpose: the full build loads its own copy of undici, which can
+// take over Node's built-in fetch and break the Browserbase SDK's requests.
+import * as cheerio from 'cheerio/slim';
 
 export function buildBag(html, apiResponses = {}) {
   const $ = cheerio.load(html);
