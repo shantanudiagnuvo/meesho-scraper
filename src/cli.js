@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
-import { assertCredentials } from './config.js';
+import { assertCredentials, config } from './config.js';
 import {
   calibrate, check, collectLinks, reextract, run, scrapeProducts, searchUrl,
 } from './commands.js';
+import { createLogger, redactSecrets } from './log.js';
 import { readLines } from './storage.js';
 
 const HELP = `
@@ -87,10 +88,16 @@ async function main() {
   const scrolls = intOpt(values.scrolls, 'scrolls', 5);
   const max = intOpt(values.max, 'max', 0);
 
+  const log = createLogger('start');
+  log.info(`command: ${[command, ...args].join(' ')}`);
   if (command === 'calibrate') return calibrate(args[0] ?? 'data/reference.json');
   if (command === 'reextract') return reextract();
 
   assertCredentials();
+  const shown = (v) => (v === undefined ? 'not set' : typeof v === 'object' ? `${v.width}x${v.height}` : v);
+  log.info(config.localBrowser ? 'browser: Chrome on this computer' : `browser: Browserbase, proxy country ${config.proxyCountry}, API key and project ID are set`);
+  log.info(`session settings: stealth ${shown(config.stealth)}, headless ${shown(config.headless)}, viewport ${shown(config.viewport)}, keepAlive ${shown(config.keepAlive)}`);
+  log.info(`pacing: ${config.minDelayMs / 1000}-${config.maxDelayMs / 1000}s between pages, new session every ${config.pagesPerSession} pages, ${config.maxRetries} retries per page`);
 
   switch (command) {
     case 'check':
@@ -113,6 +120,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(`\nError: ${err.message ?? err}`);
+  console.error(`\nError: ${redactSecrets(err.message ?? err)}`);
   process.exit(1);
 });

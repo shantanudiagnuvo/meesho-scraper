@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createSession, redactSecrets, sessionParams } from '../src/browser.js';
+import { createSession, sessionParams } from '../src/browser.js';
 import { assertCredentials } from '../src/config.js';
+import { redactSecrets } from '../src/log.js';
 
 const cfg = { apiKey: 'bb_test_secret', projectId: 'proj', proxyCountry: 'IN' };
 const INDIA = [{ type: 'browserbase', geolocation: { country: 'IN' } }];
@@ -12,6 +13,7 @@ const httpError = (status, message = `HTTP ${status}`) => Object.assign(new Erro
 async function attempt(outcomes) {
   const calls = [];
   const logs = [];
+  const record = (line) => { logs[logs.length] = line; };
   const create = async (params, options) => {
     calls.push({ params, options });
     const next = outcomes[calls.length - 1];
@@ -21,7 +23,7 @@ async function attempt(outcomes) {
   const result = { calls, logs };
   try {
     result.session = await createSession({ sessions: { create } }, cfg, {
-      log: (line) => logs.push(line),
+      log: { debug: record, info: record, warn: record, error: record },
       wait: async () => {},
     });
   } catch (err) {

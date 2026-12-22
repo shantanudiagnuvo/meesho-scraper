@@ -28,8 +28,17 @@ const optionalViewport = (name) => {
   if (!m) throw new Error(`${name} must look like 1280x720, got "${raw}"`);
   return { width: Number(m[1]), height: Number(m[2]) };
 };
+const logLevel = () => {
+  const raw = (process.env.LOG_LEVEL || 'info').trim().toLowerCase();
+  if (!['debug', 'info', 'warn', 'error'].includes(raw)) {
+    throw new Error(`LOG_LEVEL must be debug, info, warn or error, got "${raw}"`);
+  }
+  return raw;
+};
 
 export const config = {
+  logLevel: logLevel(),
+
   apiKey: process.env.BROWSERBASE_API_KEY || '',
   projectId: process.env.BROWSERBASE_PROJECT_ID || '',
   proxyCountry: process.env.PROXY_COUNTRY || 'IN',

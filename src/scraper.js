@@ -1,12 +1,20 @@
-import { openBrowser, redactSecrets } from './browser.js';
+import { openBrowser } from './browser.js';
 import { config } from './config.js';
 import { buildBag } from './bag.js';
 import { isBlocked, productIdFromUrl } from './extract.js';
+import { createLogger, redactSecrets } from './log.js';
 import { debugName, saveBag, saveDebug } from './storage.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const politeDelay = () =>
-  sleep(config.minDelayMs + Math.random() * Math.max(0, config.maxDelayMs - config.minDelayMs));
+const log = createLogger('page');
+const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
+
+/** Random wait between pages, to keep the load on the site low. */
+function politeDelay() {
+  const ms = config.minDelayMs + Math.random() * Math.max(0, config.maxDelayMs - config.minDelayMs);
+  log.info(`waiting ${seconds(ms)} before the next page`);
+  return sleep(ms);
+}
 
 export class TooManyBlocksError extends Error {}
 
@@ -48,7 +56,10 @@ export class Scraper {
   stats = { ok: 0, blocked: 0, errors: 0, sessions: 0 };
 
   async #page() {
-    if (this.#browser && this.#pagesInSession >= config.pagesPerSession) await this.close();
+    if (this.#browser && this.#pagesInSession >= config.pagesPerSession) {
+      log.info(`${this.#pagesInSession} pages done in this session: switching to a new one`);
+      await this.close();
+    }
     if (!this.#browser) {
       try {
         this.#browser = await openBrowser();
@@ -67,7 +78,6 @@ export class Scraper {
       }
       this.#pagesInSession = 0;
       this.stats.sessions += 1;
-      console.log(`  session: ${this.#browser.sessionUrl}`);
     }
     this.#pagesInSession += 1;
     return this.#browser.page;
@@ -91,6 +101,7 @@ export class Scraper {
 
     for (let attempt = 1; attempt <= config.maxRetries + 1; attempt += 1) {
       last.attempts = attempt;
+      log.info(`opening ${url} (try ${attempt}/${config.maxRetries + 1})`);
       try {
         const page = await this.#page();
         // Keep the JSON the page itself fetches from the site while loading.
@@ -110,8 +121,10 @@ export class Scraper {
         let resp;
         try {
           resp = await page.goto(url, { waitUntil: 'domcontentloaded' });
+          log.info(`page answered with HTTP ${resp?.status() ?? 'unknown'}, waiting ${seconds(config.settleMs)} for its data`);
           await page.waitForTimeout(config.settleMs);
           for (let i = 0; i < scrolls; i += 1) {
+            log.info(`scrolling for more products (${i + 1}/${scrolls})`);
             await page.mouse.wheel(0, 5000);
             await page.waitForTimeout(1500);
           }
@@ -124,20 +137,33 @@ export class Scraper {
         const ok = !blocked && status < 400;
         last = { ...last, status, html, blocked, error: '', ok, bag: ok ? buildBag(html, api) : null };
         if (!last.ok && !blocked) last.error = `HTTP ${status}`;
+        log.debug(`received ${html.length} characters of HTML and ${Object.keys(api).length} JSON responses`);
+        if (ok) log.info('page loaded, data collected');
+        else log.warn(blocked ? `the site blocked this page (HTTP ${status})` : `page failed (HTTP ${status})`);
       } catch (err) {
         if (err instanceof SessionSetupError) throw err; // same answer every time: stop now
         last = { ...last, ok: false, error: oneLine(err) };
+        log.warn(`page failed: ${last.error}`);
       }
 
       if (last.ok) break;
-      if (last.status === 404) break; // a missing product will not appear on retry
+      if (last.status === 404) {
+        log.info('product not found (404): no retry');
+        break; // a missing product will not appear on retry
+      }
       // Blocked or failed: drop this session so the retry gets a new browser + IP.
       await this.close();
-      if (attempt <= config.maxRetries) await sleep(5000 * attempt);
+      if (attempt <= config.maxRetries) {
+        log.info(`waiting ${5 * attempt}s, then retrying with a new session`);
+        await sleep(5000 * attempt);
+      } else {
+        log.warn(`giving up on this page after ${attempt} tries`);
+      }
     }
 
     if (last.html) saveDebug(`${debugName(url)}.html`, last.html);
     if (last.bag) saveBag(url, last.bag);
+    if (last.html && config.saveDebug) log.debug(`saved the page as ${debugName(url)} in the debug folder`);
 
     if (last.ok) {
       this.stats.ok += 1;
@@ -145,6 +171,7 @@ export class Scraper {
     } else if (last.blocked) {
       this.stats.blocked += 1;
       this.#consecutiveBlocks += 1;
+      log.warn(`blocked pages in a row: ${this.#consecutiveBlocks} (the run stops at ${config.maxConsecutiveBlocks || 'no limit'})`);
     } else {
       this.stats.errors += 1;
     }
