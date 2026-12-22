@@ -89,8 +89,8 @@ and run `node src/cli.js calibrate your-file.json` after loading those pages wit
 | File | Contents |
 |---|---|
 | `products.csv` | One row per product in the master-data format (35 columns) |
-| `products.jsonl` | The same rows plus `_scraped_at` |
-| `check.csv` | Per URL: HTTP status, loaded, blocked, attempts, fields filled |
+| `products.jsonl` | The same rows plus `_scraped_at` and `_out_of_stock` |
+| `check.csv` | Per URL: HTTP status, loaded, out of stock, blocked, attempts, fields filled |
 | `product_urls.txt` | Product links found by `search` |
 | `failed_urls.txt` | Product URLs that were blocked or errored; feed back into `products` later |
 | `calibration_report.csv` | Per column: status, match count, path, runner-up |
@@ -109,6 +109,8 @@ large runs once calibration is done.
   for more detail or `LOG_LEVEL=warn` for problems only. The API key and connect URL are always hidden.
 - **Pacing:** a random 4 to 9 second wait between pages, one page at a time.
 - **Retries:** a blocked or failed page is retried twice, each time on a fresh session.
+- **Out of stock:** HTTP 410, or a page that Meesho marks `OutOfStock`, is shown as `OUT OF STOCK`. It is not
+  retried and does not use a new session. These pages have no price or rating.
 - **Circuit breaker:** 5 blocked pages in a row stops the run (exit code 2). Progress is kept.
 - **Bandwidth:** images, media and fonts are not downloaded. Image URLs are still captured.
 

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  extractNextData, extractProduct, extractProductLinks, isBlocked, isProductUrl, productIdFromUrl,
+  extractNextData, extractProduct, extractProductLinks, isBlocked, isOutOfStock, isProductUrl, productIdFromUrl,
 } from '../src/extract.js';
 import { appendUniqueLines, readLines, writeCsv } from '../src/storage.js';
 
@@ -77,4 +77,13 @@ test('storage: csv quoting and unique line appends', () => {
   assert.equal(appendUniqueLines(txt, ['a', 'b', 'a']), 2);
   assert.equal(appendUniqueLines(txt, ['b', 'c']), 1);
   assert.deepEqual(readLines(txt), ['a', 'b', 'c']);
+});
+
+test('out of stock: HTTP 410 or an OutOfStock label', () => {
+  const page = (availability) => ({ jsonLd: [{ '@type': 'BreadcrumbList' }, { '@type': 'Product', offers: { availability } }] });
+  assert.equal(isOutOfStock(410, null), true);
+  assert.equal(isOutOfStock(200, page('OutOfStock')), true);
+  assert.equal(isOutOfStock(200, page('https://schema.org/OutOfStock')), true);
+  assert.equal(isOutOfStock(200, page('InStock')), false);
+  assert.equal(isOutOfStock(200, { jsonLd: [] }), false);
 });
