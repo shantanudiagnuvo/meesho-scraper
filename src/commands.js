@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { bagIsEmpty } from './bag.js';
 import { calibrate as runCalibration } from './calibrate.js';
 import { config } from './config.js';
-import { extractProductLinks, isProductUrl, productIdFromUrl } from './extract.js';
+import { extractProductLinks, isOutOfStock, isProductUrl, productIdFromUrl } from './extract.js';
 import { createLogger } from './log.js';
 import { toMasterRow } from './mapper.js';
 import { COLUMN_NAMES } from './schema.js';
@@ -156,12 +156,16 @@ export function calibrate(referenceFile) {
   if (!fs.existsSync(referenceFile)) throw new Error(`reference file not found: ${referenceFile}`);
   log.info(`reading the known-correct rows from ${referenceFile}`);
   const reference = readJson(referenceFile, []);
-  const bags = new Map(loadBags().map((b) => [productIdFromUrl(b.url), b.bag]));
+  const saved = loadBags();
+  // Pages of unavailable products have almost no data to learn from.
+  const inStock = saved.filter((b) => !isOutOfStock(b.status, b.bag));
+  log.info(`${saved.length - inStock.length} of ${saved.length} saved pages are out of stock and not used`);
+  const bags = new Map(inStock.map((b) => [productIdFromUrl(b.url), b.bag]));
   const idOf = (row) => String(row['Product ID'] ?? '') || productIdFromUrl(row['Product link'] ?? 'https://x/');
   const usable = reference.filter((r) => bags.has(idOf(r)));
   if (!usable.length) {
     throw new Error(
-      `none of the ${reference.length} reference products have a saved page in ${outPath('debug')}. ` +
+      `none of the ${reference.length} reference products have a saved in-stock page in ${outPath('debug')}. ` +
         'Run "node src/cli.js check data/reference_urls.txt" first.',
     );
   }

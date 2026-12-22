@@ -111,3 +111,36 @@ test('bag: script JSON, selectors and candidates', () => {
   assert.deepEqual(candidatesAt(312).map((c) => c.kind), ['leaf']);
   assert.ok([...walk(bag)].length >= 4);
 });
+
+// Three products whose page has the real values plus look-alikes that never change.
+const lookalike = (id, rating, sub) => ({
+  row: { 'Product ID': id, Rating: rating, 'Subcategory ': sub },
+  bag: { jsonLd: [], api: { '/api/v1/mweb-navigation-tree': { top: { title: 'Boys Shoes' } } }, scripts: { __NEXT_DATA__: { props: { pageProps: { initialState: {
+    nav: { navUrls: [{ title: 'Boys Shoes' }] },
+    other: { fixed: 4 },
+    product: { details: { data: { review: { average_rating: rating } } } },
+  } } } } } },
+});
+const runLookalikes = (list) => calibrate(list.map((x) => x.row), (row) => list.find((x) => x.row === row).bag);
+
+test('calibrate: rejects a fixed value and ignores site menus', () => {
+  // The fixed 4 is within tolerance of every rating; the real path misses once, so it has fewer matches.
+  const list = [lookalike('a', 3.9, 'Boys Shoes'), lookalike('b', 4.1, 'Boys Shoes'), lookalike('c', 4.2, 'Boys Shoes')];
+  list[2].bag.scripts.__NEXT_DATA__.props.pageProps.initialState.product.details.data.review.average_rating = 3.2;
+  const { fieldmap: fm, report: rep } = runLookalikes(list);
+  assert.equal(fm.Rating[0].path.at(-1), 'average_rating');
+  assert.equal(fm['Subcategory '], undefined);
+  assert.equal(rep.find((r) => r.column === 'Subcategory ').status, 'NOT FOUND');
+});
+
+test('calibrate: warns when all products share one known value', () => {
+  const list = [lookalike('a', 4, ''), lookalike('b', 4, '')];
+  assert.equal(runLookalikes(list).report.find((r) => r.column === 'Rating').status, 'one value: check');
+});
+
+test('mapper: product details join both attribute lists', () => {
+  const attrs = (...a) => ({ attributes: a.map(([display_name, value]) => ({ display_name, value })) });
+  const data = { product_details: { product_highlights: attrs(['Material', 'Mesh']), additional_details: attrs(['Type', 'Sneakers'], ['Empty', '']) } };
+  const bag = { jsonLd: [], api: {}, scripts: { __NEXT_DATA__: { props: { pageProps: { initialState: { product: { details: { data } } } } } } } };
+  assert.equal(toMasterRow(bag, 'https://www.meesho.com/x/p/a1').row['Product details'], 'Material: Mesh; Type: Sneakers');
+});
