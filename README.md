@@ -68,6 +68,11 @@ names is assumed.
 - The report lists each column as `found`, `partial`, `NOT FOUND`, or `derived`.
   `found (tie: check)` means two different paths matched equally; glance at the runner-up in `output/calibration_report.csv`.
 - `Importer address` and `Importer pincode` are empty in all 44 reference rows, so they cannot be calibrated from this file.
+- `one value: check` means all reference products have the same value there, so a wrong location could look right.
+- A location that gives one fixed value for products with different known values is rejected. Menus and listing
+  widgets are ignored, and so are saved pages of out-of-stock products.
+- `Parent category`, `Full subcategory path` and `Subcategory ` stay blank. The reference values are browse-menu
+  names. The product page has its own, different category names (for example "Kids > Kids - Boys Footwear > Sneakers").
 - `NOT FOUND` means the value is not in the page's JSON data. If many columns come back that way,
   the page delivers its data in a form this tool does not read yet, and extraction needs a different approach.
 
@@ -81,6 +86,7 @@ and run `node src/cli.js calibrate your-file.json` after loading those pages wit
 | Product ID, Product link | From the URL |
 | Days since live | Scrape date minus `Listed on Meesho` |
 | Parent category, Subcategory | First and last part of the category path, if not found directly |
+| Product details | The two attribute lists on the page, joined |
 | Country of origin | The "Country of Origin:" line in the description or details, if not found directly |
 | Supplier information | `<store name> c/o Meesho`, if not found directly (true for all 43 reference rows that have it) |
 

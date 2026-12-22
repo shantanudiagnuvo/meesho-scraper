@@ -24,6 +24,19 @@ function fromJsonLd(bag) {
   };
 }
 
+/**
+ * "Product details" is two attribute lists on the page: highlights, then the rest.
+ * They are not one JSON value, so calibration cannot find them.
+ */
+function productDetails(bag) {
+  const details = bag.scripts.__NEXT_DATA__?.props?.pageProps?.initialState?.product?.details?.data?.product_details;
+  return [details?.product_highlights, details?.additional_details]
+    .flatMap((list) => list?.attributes ?? [])
+    .filter((a) => a?.display_name && a.value)
+    .map((a) => `${a.display_name}: ${a.value}`)
+    .join('; ');
+}
+
 const blank = (v) => v === '' || v === null || v === undefined;
 
 export function toMasterRow(bag, url, fieldmap = {}, now = new Date()) {
@@ -47,6 +60,15 @@ export function toMasterRow(bag, url, fieldmap = {}, now = new Date()) {
     if (blank(row[name]) && !blank(v)) {
       row[name] = v;
       sources[name] = 'json-ld';
+    }
+  }
+
+  // The page's own attribute lists.
+  if (blank(row['Product details'])) {
+    const v = productDetails(bag);
+    if (v) {
+      row['Product details'] = v;
+      sources['Product details'] = 'attributes';
     }
   }
 

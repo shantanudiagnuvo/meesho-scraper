@@ -4,7 +4,7 @@
 // data/reference.json). We look through that product's saved bag for values
 // equal to the known answer and note the path. The path that is right for the
 // most products wins, and is written to fieldmap.json.
-import { walk, pathToString } from './bag.js';
+import { pathToString, resolve, walk } from './bag.js';
 import { COLUMNS } from './schema.js';
 
 export const norm = (v) =>
@@ -15,6 +15,15 @@ const toNumber = (v) => {
   if (typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v)) return Number(v);
   return null;
 };
+
+/**
+ * Menus and listing widgets are the same on every page, so a match there says
+ * nothing about the product. The master-data category names occur only there.
+ */
+const SITE_WIDE = /navigation-tree|\.initialState\.(nav|hpListing)\b/;
+const isSiteWide = (path) => SITE_WIDE.test(pathToString(path.slice(0, 6)));
+
+const distinct = (values) => new Set(values.map(norm)).size;
 
 const TEXT_KINDS = /^(leaf|pairs|mapPairs|join)/;
 
@@ -67,16 +76,24 @@ export function calibrate(referenceRows, bagFor) {
   const votes = new Map(cols.map((c) => [c.name, new Map()]));
   const seen = new Map(cols.map((c) => [c.name, 0])); // rows that had a known value and a bag
   let rowsUsed = 0;
+  const pairs = referenceRows.map((row) => ({ row, bag: bagFor(row) })).filter((p) => p.bag);
 
-  for (const row of referenceRows) {
-    const bag = bagFor(row);
-    if (!bag) continue;
+  /** True when a path gives one fixed value for products whose known values differ. */
+  const isFixedValue = (col, entry) => {
+    const read = pairs
+      .map((p) => ({ got: resolve(p.bag, entry), known: p.row[col.name] ?? '' }))
+      .filter((r) => r.got !== '' && r.known !== '');
+    return distinct(read.map((r) => r.got)) === 1 && distinct(read.map((r) => r.known)) > 1;
+  };
+
+  for (const { row, bag } of pairs) {
     rowsUsed += 1;
     const truths = cols.map((c) => prepareTruth(c, row[c.name]));
     truths.forEach((t, i) => t && seen.set(cols[i].name, seen.get(cols[i].name) + 1));
     const counted = new Set(); // one vote per (column, path, kind) per product
 
     for (const cand of walk(bag)) {
+      if (isSiteWide(cand.path)) continue;
       const cn = norm(cand.value);
       for (let i = 0; i < cols.length; i += 1) {
         if (!truths[i] || !matches(cols[i], truths[i], cand, cn)) continue;
@@ -102,7 +119,7 @@ export function calibrate(referenceRows, bagFor) {
     const of = seen.get(col.name);
     const need = Math.max(Math.min(2, of), Math.ceil(of * 0.3));
     const ranked = [...votes.get(col.name).values()]
-      .filter((e) => of > 0 && e.matched >= need)
+      .filter((e) => of > 0 && e.matched >= need && !isFixedValue(col, e))
       .sort((a, b) =>
         b.matched - a.matched ||
         hintScore(col, b.path) - hintScore(col, a.path) ||
@@ -115,12 +132,16 @@ export function calibrate(referenceRows, bagFor) {
       // genuinely blank field (no importer, say) with a look-alike value.
       const { path, kind, matched } = ranked[0];
       fieldmap[col.name] = [{ path, kind, matched, of }];
+      // With one known value for all products, a match cannot be told from a coincidence.
+      const known = pairs.map((p) => p.row[col.name] ?? '').filter((v) => v !== '');
+      const oneValue = known.length > 1 && distinct(known) === 1;
       const tied = ranked.length > 1 && ranked[1].matched === ranked[0].matched &&
         JSON.stringify(ranked[1].path) !== JSON.stringify(ranked[0].path) &&
         hintScore(col, ranked[1].path) === hintScore(col, ranked[0].path);
       report.push({
         column: col.name,
-        status: ranked[0].matched === of ? (tied ? 'found (tie: check)' : 'found') : 'partial',
+        status: oneValue ? 'one value: check'
+          : ranked[0].matched === of ? (tied ? 'found (tie: check)' : 'found') : 'partial',
         matched: ranked[0].matched, of,
         path: `${pathToString(ranked[0].path)}${ranked[0].kind === 'leaf' ? '' : `  {${ranked[0].kind}}`}`,
         runner_up: ranked[1] ? `${ranked[1].matched}/${of} ${pathToString(ranked[1].path)}` : '',
