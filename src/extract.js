@@ -22,6 +22,17 @@ export function productIdFromUrl(url) {
   return m ? m[1] : '';
 }
 
+/** Meesho often answers with this status for an unavailable product; a repeat visit may get 200. */
+export const GONE = 410;
+
+/** True when a product is not for sale: HTTP 410, or its schema.org data says OutOfStock. */
+export function isOutOfStock(status, bag) {
+  if (status === GONE) return true;
+  const items = (bag?.jsonLd ?? []).flatMap((b) => (Array.isArray(b) ? b : b?.['@graph'] ?? [b]));
+  const ld = items.find((x) => x && typeIs(x, 'Product'));
+  return /OutOfStock$/.test(first(ld?.offers)?.availability ?? '');
+}
+
 function jsonLdBlocks($) {
   const out = [];
   $('script[type="application/ld+json"]').each((_, el) => {

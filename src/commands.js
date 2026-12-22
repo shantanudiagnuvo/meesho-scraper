@@ -16,6 +16,8 @@ const log = createLogger('run');
 export const FIELDMAP_FILE = 'fieldmap.json';
 export const searchUrl = (query) => `${config.baseUrl}/search?q=${encodeURIComponent(query)}`;
 
+const resultLabel = (res) =>
+  res.outOfStock ? 'OUT OF STOCK' : res.ok ? 'OK     ' : res.blocked ? 'BLOCKED' : 'ERROR  ';
 const loadFieldmap = () => readJson(FIELDMAP_FILE, {});
 const writeProductsCsv = () => writeCsv(outPath('products.csv'), readJsonl(outPath('products.jsonl')), COLUMN_NAMES);
 
@@ -49,6 +51,7 @@ export async function check(urls) {
         const res = await scraper.fetch(url, { scrolls: product ? 0 : 2 });
         const row = {
           url, status: res.status, loaded: res.ok ? 'yes' : 'no',
+          out_of_stock: res.outOfStock ? 'yes' : 'no',
           blocked: res.blocked ? 'yes' : 'no', attempts: res.attempts, error: res.error,
           data_found: '', fields_filled: '', links_found: '',
         };
@@ -61,7 +64,7 @@ export async function check(urls) {
           row.links_found = extractProductLinks(res.html, url).length;
         }
         rows.push(row);
-        console.log(`[${i + 1}/${urls.length}] ${res.ok ? 'OK     ' : res.blocked ? 'BLOCKED' : 'ERROR  '} ${url}${res.error ? `\n         ${res.error}` : ''}`);
+        console.log(`[${i + 1}/${urls.length}] ${resultLabel(res)} ${url}${res.error ? `\n         ${res.error}` : ''}`);
       }
     } finally {
       writeCsv(outPath('check.csv'), rows);
@@ -128,8 +131,8 @@ export async function scrapeProducts(urls, { max } = {}) {
         }
         const { row, meta } = toMasterRow(res.bag, url, fieldmap);
         log.debug(`saving the product to ${jsonl}`);
-        appendJsonl(jsonl, { ...row, _scraped_at: new Date().toISOString() });
-        console.log(`[${i + 1}/${todo.length}] OK      ${meta.filled}/${meta.total} fields  ${String(row['Product name']).slice(0, 50) || url}`);
+        appendJsonl(jsonl, { ...row, _scraped_at: new Date().toISOString(), _out_of_stock: res.outOfStock });
+        console.log(`[${i + 1}/${todo.length}] ${resultLabel(res)} ${meta.filled}/${meta.total} fields  ${String(row['Product name']).slice(0, 50) || url}`);
       }
     } finally {
       writeProductsCsv();

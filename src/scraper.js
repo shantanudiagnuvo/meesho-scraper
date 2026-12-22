@@ -1,7 +1,7 @@
 import { openBrowser } from './browser.js';
 import { config } from './config.js';
-import { buildBag } from './bag.js';
-import { isBlocked, productIdFromUrl } from './extract.js';
+import { bagIsEmpty, buildBag } from './bag.js';
+import { GONE, isBlocked, isOutOfStock, productIdFromUrl } from './extract.js';
 import { createLogger, redactSecrets } from './log.js';
 import { debugName, saveBag, saveDebug } from './storage.js';
 
@@ -53,7 +53,7 @@ export class Scraper {
   #browser = null;
   #pagesInSession = 0;
   #consecutiveBlocks = 0;
-  stats = { ok: 0, blocked: 0, errors: 0, sessions: 0 };
+  stats = { ok: 0, outOfStock: 0, blocked: 0, errors: 0, sessions: 0 };
 
   async #page() {
     if (this.#browser && this.#pagesInSession >= config.pagesPerSession) {
@@ -90,12 +90,13 @@ export class Scraper {
   }
 
   /**
-   * Fetches one URL. Returns { ok, status, blocked, error, html, bag, attempts }.
+   * Fetches one URL. Returns { ok, outOfStock, status, blocked, error, html, bag, attempts }.
+   * An unavailable product is `ok` with `outOfStock` set: there is nothing to retry.
    * `bag` holds the page's structured data, including JSON the page fetched.
    * `scrolls` > 0 scrolls the page that many times (for infinite-scroll listings).
    */
   async fetch(url, { scrolls = 0 } = {}) {
-    let last = { ok: false, status: 0, blocked: false, error: '', html: '', bag: null, attempts: 0 };
+    let last = { ok: false, outOfStock: false, status: 0, blocked: false, error: '', html: '', bag: null, attempts: 0 };
     const id = productIdFromUrl(url);
     const host = new URL(url).hostname;
 
@@ -134,11 +135,14 @@ export class Scraper {
         const status = resp?.status() ?? 0;
         const html = await page.content();
         const blocked = isBlocked(status, html);
-        const ok = !blocked && status < 400;
-        last = { ...last, status, html, blocked, error: '', ok, bag: ok ? buildBag(html, api) : null };
+        const ok = !blocked && (status < 400 || (status === GONE && Boolean(id)));
+        const bag = ok ? buildBag(html, api) : null;
+        const outOfStock = ok && Boolean(id) && isOutOfStock(status, bag);
+        last = { ...last, status, html, blocked, error: '', ok, outOfStock, bag };
         if (!last.ok && !blocked) last.error = `HTTP ${status}`;
         log.debug(`received ${html.length} characters of HTML and ${Object.keys(api).length} JSON responses`);
-        if (ok) log.info('page loaded, data collected');
+        if (outOfStock) log.info(`product is not for sale (${status === GONE ? 'HTTP 410' : 'marked OutOfStock'}): no retry needed`);
+        else if (ok) log.info('page loaded, data collected');
         else log.warn(blocked ? `the site blocked this page (HTTP ${status})` : `page failed (HTTP ${status})`);
       } catch (err) {
         if (err instanceof SessionSetupError) throw err; // same answer every time: stop now
@@ -162,11 +166,13 @@ export class Scraper {
     }
 
     if (last.html) saveDebug(`${debugName(url)}.html`, last.html);
-    if (last.bag) saveBag(url, last.bag);
+    // An empty 410 page must not replace data saved while the product was for sale.
+    if (last.bag && !(last.outOfStock && bagIsEmpty(last.bag))) saveBag(url, last.bag);
     if (last.html && config.saveDebug) log.debug(`saved the page as ${debugName(url)} in the debug folder`);
 
     if (last.ok) {
       this.stats.ok += 1;
+      if (last.outOfStock) this.stats.outOfStock += 1;
       this.#consecutiveBlocks = 0;
     } else if (last.blocked) {
       this.stats.blocked += 1;
@@ -188,9 +194,9 @@ export class Scraper {
   }
 
   summary() {
-    const { ok, blocked, errors, sessions } = this.stats;
+    const { ok, outOfStock, blocked, errors, sessions } = this.stats;
     const total = ok + blocked + errors;
     const pct = total ? Math.round((ok / total) * 100) : 0;
-    return `loaded ${ok}/${total} (${pct}%), blocked ${blocked}, errors ${errors}, sessions used ${sessions}`;
+    return `loaded ${ok}/${total} (${pct}%), out of stock ${outOfStock}, blocked ${blocked}, errors ${errors}, sessions used ${sessions}`;
   }
 }
