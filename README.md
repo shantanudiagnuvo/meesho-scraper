@@ -24,7 +24,7 @@ Requires Node.js 18.17 or newer and a Browserbase Developer plan or higher
 
 ```bash
 npm install
-cp .env.example .env      # then put your BROWSERBASE_API_KEY in .env
+cp .env.example .env      # then put your BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID in .env
 ```
 
 ## Usage
@@ -102,6 +102,9 @@ large runs once calibration is done.
 ## How it behaves
 
 - **Sessions:** a new Browserbase session (and proxy IP) every 10 pages.
+- **Session creation:** up to two retries with the proxy, then one attempt without it. The log says
+  which attempt worked. Without the proxy, the site does not see an India IP address.
+- **Session settings:** stealth, headless, viewport and keepAlive are opt-in; see `.env.example`.
 - **Pacing:** a random 4 to 9 second wait between pages, one page at a time.
 - **Retries:** a blocked or failed page is retried twice, each time on a fresh session.
 - **Circuit breaker:** 5 blocked pages in a row stops the run (exit code 2). Progress is kept.

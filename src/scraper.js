@@ -1,4 +1,4 @@
-import { openBrowser } from './browser.js';
+import { openBrowser, redactSecrets } from './browser.js';
 import { config } from './config.js';
 import { buildBag } from './bag.js';
 import { isBlocked, productIdFromUrl } from './extract.js';
@@ -14,14 +14,14 @@ export class TooManyBlocksError extends Error {}
 export class SessionSetupError extends Error {}
 
 const SETUP_HINTS = {
-  400: 'Browserbase rejected the request. If the message mentions the project, set BROWSERBASE_PROJECT_ID in .env.',
+  400: 'Browserbase rejected the request. Check BROWSERBASE_PROJECT_ID and the optional BROWSERBASE_* settings in .env.',
   401: 'The API key was not accepted. Check BROWSERBASE_API_KEY in .env: no quotes, no spaces, the whole key.',
   402: 'The plan does not cover this: proxies need the Developer plan or higher, or the included browser hours are used up.',
   403: 'The API key is not allowed to do this. Check it belongs to the right project and that the plan includes proxies.',
   404: 'Browserbase could not find the project. Check BROWSERBASE_PROJECT_ID in .env.',
-  422: 'Browserbase rejected the session settings. If the message mentions the project, set BROWSERBASE_PROJECT_ID in .env.',
+  422: 'Browserbase rejected the session settings. Check BROWSERBASE_PROJECT_ID and the optional BROWSERBASE_* settings in .env.',
 };
-const oneLine = (err) => String(err?.message ?? err).split('\n')[0].slice(0, 300);
+const oneLine = (err) => redactSecrets(err?.message ?? err).split('\n')[0].slice(0, 300);
 
 /** Network errors hide the useful part in a chain of `cause`s: dig it out. */
 function rootCause(err) {
@@ -55,7 +55,7 @@ export class Scraper {
       } catch (err) {
         const hint = SETUP_HINTS[err?.status];
         if (hint) throw new SessionSetupError(`could not start a Browserbase session (HTTP ${err.status}): ${oneLine(err)}\n${hint}`);
-        // Could not reach Browserbase at all (the SDK has already retried).
+        // Could not reach Browserbase at all (createSession has already retried).
         if (!config.localBrowser && err?.status === undefined && this.stats.sessions === 0) {
           const cause = rootCause(err);
           const hint = NETWORK_HINTS.find(([re]) => re.test(cause))?.[1] ??
